@@ -7,7 +7,8 @@
      Исключение: если слово оканчивается на ь, ъ, ф, ш, щ, ж, ч, й, ц,
      то пишется "цьс" и буква не удваивается:
          соль -> сольцьс,  нож -> ножцьс,  край -> крайцьс,  отец -> отеццьс
-  2. Союзы (и, но, как, когда и т.п.) не изменяются вообще.
+  2. Союзы переводятся по словарю CONJUNCTIONS (пока значения совпадают
+     с ключами, т.е. союзы остаются как есть).
   3. Одиночные буквы-слова заменяются по словарю SINGLE_LETTERS:
          я -> i,  у -> к,  в -> ВВ
   4. В конце каждого предложения ставится "кц" (перед знаком препинания):
@@ -71,17 +72,49 @@ CONSONANTS = set("бвгджзйклмнпрстфхцчшщ")
 SOFT_ENDINGS = set("ьъфшщжчйц")
 ALT_SUFFIX = "цьс"
 
-# Союзы, которые остаются без изменений.
+# Союзы: словарь "союз -> перевод".
+# Пока значения совпадают с ключами (союзы не меняются);
+# впишите сюда нужный перевод справа, например: "и": "иси".
 # Список можно свободно дополнять/сокращать.
 CONJUNCTIONS = {
     # сочинительные
-    "и", "а", "но", "да", "или", "либо", "ни",
-    "тоже", "также", "зато", "однако",
+    "и": "и",
+    "а": "а",
+    "но": "но",
+    "да": "да",
+    "или": "или",
+    "либо": "либо",
+    "ни": "ни",
+    "тоже": "тоже",
+    "также": "также",
+    "зато": "зато",
+    "однако": "однако",
     # подчинительные
-    "что", "чтобы", "как", "когда", "пока", "если", "хотя", "хоть",
-    "будто", "словно", "ибо", "поскольку", "коли", "ежели", "дабы",
-    "потому", "поэтому", "оттого", "затем", "притом", "причём",
+    "что": "что",
+    "чтобы": "чтобы",
+    "как": "как",
+    "когда": "когда",
+    "пока": "пока",
+    "если": "если",
+    "хотя": "хотя",
+    "хоть": "хоть",
+    "будто": "будто",
+    "словно": "словно",
+    "ибо": "ибо",
+    "поскольку": "поскольку",
+    "коли": "коли",
+    "ежели": "ежели",
+    "дабы": "дабы",
+    "потому": "потому",
+    "поэтому": "поэтому",
+    "оттого": "оттого",
+    "затем": "затем",
+    "притом": "притом",
+    "причём": "причём",
 }
+
+# Обратный словарь союзов (вымышленный перевод -> русский союз).
+CONJUNCTIONS_REVERSE = {v.lower(): k for k, v in CONJUNCTIONS.items()}
 
 # Одиночные буквы-слова и их замены.
 # Словарь: одиночная буква (в нижнем регистре) -> на что заменять.
@@ -187,13 +220,24 @@ def _is_sentence_start(text: str, pos: int) -> bool:
     return text[i] in ".!?…:"
 
 
+def _apply_case(template: str, replacement: str) -> str:
+    """Переносит регистр слова-шаблона на перевод (И -> И, НО -> НО)."""
+    if not replacement:
+        return replacement
+    if template.isupper() and len(template) > 1:
+        return replacement.upper()
+    if template[:1].isupper():
+        return replacement[:1].upper() + replacement[1:]
+    return replacement
+
+
 def _ru_word_to_fictional(word: str, respect: bool = False) -> str:
     low = word.lower()
 
     if low in SINGLE_LETTERS:
         return SINGLE_LETTERS[low]
     if low in CONJUNCTIONS:
-        return word
+        return _apply_case(word, CONJUNCTIONS[low])
 
     stem = word
     last = word[-1].lower()
@@ -270,6 +314,7 @@ def _translate_words_with_respect(text: str) -> str:
             and not word.isupper()
             and low not in RELATION_WORDS
             and low not in SPECIAL_WORDS
+            and low not in CONJUNCTIONS
         ):
             known_names.add(low)
 
@@ -333,8 +378,8 @@ def _fictional_word_to_ru(word: str) -> str:
 
     if low in SINGLE_LETTERS_REVERSE:
         return SINGLE_LETTERS_REVERSE[low]
-    if low in CONJUNCTIONS:
-        return word
+    if low in CONJUNCTIONS_REVERSE:
+        return _apply_case(word, CONJUNCTIONS_REVERSE[low])
 
     # Конец слова: "сц", "цьс" (особые конечные буквы) или знак уважения "РР".
     if low.endswith(ALT_SUFFIX):
