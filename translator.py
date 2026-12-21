@@ -1,0 +1,407 @@
+"""Правила перевода между русским и вымышленным языком.
+
+ПРАВИЛА (русский -> вымышленный):
+  1. В конец каждого слова добавляется "сц".
+     Если последняя буква слова — согласная, она удваивается:
+         привет -> приветтсц,  мир -> миррсц
+  2. Союзы (и, но, как, когда и т.п.) не изменяются вообще.
+  3. Одиночная "я" заменяется на маленькую латинскую "i",
+     одиночное "у" — на "к".
+  4. В конце каждого предложения ставится "кц" (перед знаком препинания):
+         приветтсц кц!  как деласц кц?
+  5. В конце каждого абзаца ставится "вф".
+  6. В самом конце текста отдельной строкой ставится "ХжХ".
+  7. Весь текст на вымышленном языке начинается с маркера:
+     первая буква первого слова — согласная  ->  "с42б ..."
+     первая буква первого слова — гласная    ->  "мх ..."
+     (эти же маркеры включают обратный перевод, если вставить такой
+      текст обратно в бота)
+  8. После имён и слов-обращений (мама, папа, брат, друг, подруга и т.п.)
+     вместо суффикса "сц" ставится знак уважения "РР":
+         мама -> мамаРР,  друг -> друггРР,  Ваня -> ВаняРР
+  9. Особые слова заменяются целиком (без "сц" и без "РР"):
+         бля -> БЛЯДСТВО,  хуй -> б*стер,  пизда -> г**суха,
+         завоз -> жмых,  перезавоз -> пережмых
+ 10. Пунктуация, цифры, пробелы остаются на месте.
+
+Направление перевода определяется по префиксу в начале текста:
+    "с42б"       -> перевод С вымышленного НА русский
+    без префикса -> перевод С русского НА вымышленный
+"""
+
+from __future__ import annotations
+
+import re
+
+# ---------------------------------------------------------------------------
+# Настройки правил — правятся здесь
+# ---------------------------------------------------------------------------
+
+# Префиксы-переключатели направления (вымышленный -> русский).
+# Латинские дубли — на случай, если набрали в английской раскладке.
+# Проверка идёт от самого длинного префикса к короткому.
+REVERSE_PREFIXES = (
+    "с42бимх", "с42пимх",
+    "с45б", "с42п", "с42б",
+    "мх",
+    "c42bimx", "c42pimx",
+    "c45b", "c42p", "c42b",
+    "mx",
+)
+
+# Для этих коротких префиксов после них должен идти пробел/знак/конец текста,
+# иначе обычное слово, начинающееся на «мх» (например «мха»), приняли бы
+# за команду обратного перевода.
+BOUNDARY_PREFIXES = {"мх", "mx"}
+
+# Суффикс, который добавляется к словам.
+SUFFIX = "сц"
+
+# Согласные, которые удваиваются перед суффиксом.
+# "ь" и "ъ" сюда не входят — это не согласные звуки.
+CONSONANTS = set("бвгджзйклмнпрстфхцчшщ")
+
+# Союзы, которые остаются без изменений.
+# Список можно свободно дополнять/сокращать.
+CONJUNCTIONS = {
+    # сочинительные
+    "и", "а", "но", "да", "или", "либо", "ни",
+    "тоже", "также", "зато", "однако",
+    # подчинительные
+    "что", "чтобы", "как", "когда", "пока", "если", "хотя", "хоть",
+    "будто", "словно", "ибо", "поскольку", "коли", "ежели", "дабы",
+    "потому", "поэтому", "оттого", "затем", "притом", "причём",
+}
+
+# Одиночное "я" и его замена.
+SINGLE_YA = "я"
+SINGLE_YA_REPLACEMENT = "i"
+
+# Одиночное "у" и его замена.
+SINGLE_U = "у"
+SINGLE_U_REPLACEMENT = "к"
+
+# Маркеры структуры текста.
+SENTENCE_MARKER = "кц"       # конец предложения
+PARAGRAPH_MARKER = "вф"      # конец абзаца
+TEXT_END_MARKER = "ХжХ"      # самая последняя строка текста
+
+# Начальный маркер вымышленного текста — зависит от первой буквы
+# первого слова: согласная -> "с42б", гласная -> "мх".
+LANG_PREFIX_CONSONANT = "с42б"
+LANG_PREFIX_VOWEL = "мх"
+
+# Латинские согласные — на случай, если текст начинается с латиницы.
+LATIN_CONSONANTS = set("bcdfghjklmnpqrstvwxyz")
+
+# Знак уважения после имён и слов-обращений.
+RESPECT_MARKER = "РР"
+
+# Особые слова: заменяются целиком, без суффикса "сц" и без "РР".
+SPECIAL_WORDS = {
+    "бля": "БЛЯДСТВО",
+    "хуй": "б*стер",
+    "пизда": "г**суха",
+    "завоз": "жмых",
+    "перезавоз": "пережмых",
+}
+
+# Обратная замена особых слов (вымышленное -> русское).
+SPECIAL_WORDS_REVERSE = {v.lower(): k for k, v in SPECIAL_WORDS.items()}
+SPECIAL_WORDS_RESTORE = [
+    (
+        re.compile(r"(?<![\w*])" + re.escape(fake) + r"(?![\w*])", re.IGNORECASE),
+        original,
+    )
+    for fake, original in sorted(
+        SPECIAL_WORDS_REVERSE.items(), key=lambda kv: -len(kv[0])
+    )
+]
+
+# Слова-обращения и родня, после которых ставится "РР".
+# Список можно свободно дополнять/сокращать (учитываются все формы).
+RELATION_WORDS = {
+    # мама
+    "мама", "мамы", "маме", "маму", "мамой", "мамою", "мам", "мамочка", "мамочки",
+    # папа
+    "папа", "папы", "папе", "папу", "папой", "папою", "пап", "папочка", "папочки",
+    # брат / сестра
+    "брат", "брата", "брату", "братом", "брате", "братик", "братишка", "братья",
+    "братьев", "братьям", "братьями", "братьях",
+    "сестра", "сестры", "сестре", "сестру", "сестрой", "сестрою", "сестрица",
+    "сестрёнка", "сёстры", "сестёр", "сёстрам", "сёстрами",
+    # друг / подруга
+    "друг", "друга", "другу", "другом", "друге", "друзья", "друзей", "друзьям",
+    "друзьями", "друзьях", "дружок", "дружище",
+    "подруга", "подруги", "подруге", "подругу", "подругой", "подругою",
+    "подружка", "подружки", "подружек", "подружкам", "подружками",
+    # остальная близкая родня
+    "сын", "сына", "сыну", "сыном", "сыне", "сыновья", "сыновей", "сыновьям",
+    "дочь", "дочери", "дочерью", "дочка", "дочки", "дочке", "дочку", "дочкой",
+    "бабушка", "бабушки", "бабушке", "бабушку", "бабушкой", "бабуля",
+    "дедушка", "дедушки", "дедушке", "дедушку", "дедушкой", "дедуля",
+    "жена", "жены", "жене", "жену", "женой", "муж", "мужа", "мужу", "мужем",
+    "тётя", "тёти", "тёте", "тётю", "тётей", "тетя", "тети", "тете", "тетю", "тетей",
+    "дядя", "дяди", "дяде", "дядю", "дядей",
+    "любимый", "любимая", "любимые", "товарищ", "товарищи", "дружище",
+    "парень", "девушка",
+}
+
+WORD_RE = re.compile(r"[А-Яа-яЁёA-Za-z]+")
+
+# Конец предложения: знак препинания (не внутри числа вроде 3.14),
+# после него могут идти закрывающие кавычки/скобки.
+SENTENCE_END_RE = re.compile(
+    r'\s*(?<!\d)([.!?…]+)(?!\d)([»"”’)\]]*)(?=\s|$)'
+)
+
+CLOSERS = "»\"”’)]}"
+
+
+# ---------------------------------------------------------------------------
+# Русский -> вымышленный
+# ---------------------------------------------------------------------------
+
+def _is_sentence_start(text: str, pos: int) -> bool:
+    """Начало ли предложение в позиции pos (перед словом)."""
+    i = pos - 1
+    while i >= 0 and text[i] in " \t\"'«»„“”‘’()[]":
+        i -= 1
+    if i < 0 or text[i] == "\n":
+        return True
+    return text[i] in ".!?…:"
+
+
+def _ru_word_to_fictional(word: str, respect: bool = False) -> str:
+    low = word.lower()
+
+    if low == SINGLE_YA:
+        return SINGLE_YA_REPLACEMENT
+    if low == SINGLE_U:
+        return SINGLE_U_REPLACEMENT
+    if low in CONJUNCTIONS:
+        return word
+
+    stem = word
+    if word[-1].lower() in CONSONANTS:
+        stem = word + word[-1]
+
+    # Знак уважения ставится ВМЕСТО суффикса "сц".
+    if respect:
+        suffix = RESPECT_MARKER
+    else:
+        suffix = SUFFIX.upper() if word.isupper() and len(word) > 1 else SUFFIX
+    return stem + suffix
+
+
+def _add_sentence_marker(line: str) -> str:
+    """Ставит "кц" перед каждым знаком конца предложения."""
+    line = SENTENCE_END_RE.sub(
+        lambda m: f" {SENTENCE_MARKER}{m.group(1)}{m.group(2)}", line
+    )
+
+    # Если строка заканчивается предложением без точки/!/? — маркер в конец.
+    tail = line.rstrip()
+    while tail and tail[-1] in CLOSERS:
+        tail = tail[:-1].rstrip()
+    tail = re.sub(r"[.!?…]+$", "", tail)
+    if not tail.lower().endswith(SENTENCE_MARKER):
+        line = line.rstrip() + f" {SENTENCE_MARKER}"
+    return line
+
+
+def _first_letter(text: str) -> str:
+    for char in text:
+        if char.isalpha():
+            return char
+    return ""
+
+
+def _language_prefix(text: str) -> str:
+    """Начальный маркер вымышленного текста по первой букве первого слова."""
+    first = _first_letter(text)
+    if not first:
+        return ""
+    low = first.lower()
+    if low in CONSONANTS or low in LATIN_CONSONANTS:
+        return LANG_PREFIX_CONSONANT
+    return LANG_PREFIX_VOWEL
+
+
+def _translate_words_with_respect(text: str) -> str:
+    """Переводит слова и ставит "РР" после имён и слов-обращений.
+
+    Имя — слово с заглавной буквы не в начале предложения
+    (например: «привет, Ваня»). Если такое имя встречается ещё и
+    в начале предложения, оно тоже получит "РР".
+    """
+    matches = list(WORD_RE.finditer(text))
+    starts = {m.start(): _is_sentence_start(text, m.start()) for m in matches}
+
+    known_names: set[str] = set()
+    for m in matches:
+        word = m.group(0)
+        low = word.lower()
+        if (
+            word[0].isupper()
+            and not starts[m.start()]
+            and low not in (SINGLE_YA, SINGLE_U)
+            and len(word) > 1
+            and not word.isupper()
+            and low not in RELATION_WORDS
+            and low not in SPECIAL_WORDS
+        ):
+            known_names.add(low)
+
+    def repl(m: re.Match[str]) -> str:
+        word = m.group(0)
+        low = word.lower()
+
+        # Особые слова заменяются целиком.
+        if low in SPECIAL_WORDS:
+            return SPECIAL_WORDS[low]
+
+        is_name = (
+            word[0].isupper()
+            and low not in (SINGLE_YA, SINGLE_U)
+            and len(word) > 1
+            and not word.isupper()
+            and (not starts[m.start()] or low in known_names)
+        )
+        respect = low in RELATION_WORDS or is_name
+        return _ru_word_to_fictional(word, respect=respect)
+
+    return WORD_RE.sub(repl, text)
+
+
+def translate_ru_to_fictional(text: str) -> str:
+    """Перевод с русского на вымышленный."""
+    words = _translate_words_with_respect(text)
+
+    lines = []
+    for line in words.split("\n"):
+        if line.strip():
+            line = _add_sentence_marker(line).rstrip() + f" {PARAGRAPH_MARKER}"
+        lines.append(line)
+
+    result = "\n".join(lines).rstrip("\n")
+    if not result.strip():
+        return result
+
+    prefix = _language_prefix(result)
+    if prefix:
+        result = f"{prefix} {result}"
+    return result + "\n" + TEXT_END_MARKER
+
+
+# ---------------------------------------------------------------------------
+# Вымышленный -> русский
+# ---------------------------------------------------------------------------
+
+def _fictional_word_to_ru(word: str) -> str:
+    low = word.lower()
+
+    if low == SINGLE_YA_REPLACEMENT:
+        return SINGLE_YA
+    if low == SINGLE_U_REPLACEMENT:
+        return SINGLE_U
+    if low in CONJUNCTIONS:
+        return word
+
+    # Конец слова: либо "сц", либо знак уважения "РР" (он ставится вместо "сц").
+    if low.endswith(SUFFIX):
+        marker = SUFFIX
+    elif low.endswith(RESPECT_MARKER.lower()):
+        marker = RESPECT_MARKER
+    else:
+        return word
+
+    stem = word[:-len(marker)]
+    if not stem:
+        return word
+
+    # Снимаем удвоение конечной согласной, добавленное при прямом переводе.
+    if (
+        len(stem) >= 2
+        and stem[-1].lower() == stem[-2].lower()
+        and stem[-1].lower() in CONSONANTS
+    ):
+        stem = stem[:-1]
+    return stem
+
+
+def _strip_text_end_marker(text: str) -> str:
+    """Убирает последнюю строку "ХжХ"."""
+    return re.sub(
+        rf"\n\s*{TEXT_END_MARKER}\s*$|\s+{TEXT_END_MARKER}\s*$",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    )
+
+
+def _strip_paragraph_marker(line: str) -> str:
+    return re.sub(rf"\s+{PARAGRAPH_MARKER}\s*$", "", line, flags=re.IGNORECASE)
+
+
+def _strip_sentence_markers(line: str) -> str:
+    return re.sub(
+        rf"\s*{SENTENCE_MARKER}(?=\s*(?:[.!?…]+[»\"”’)\]]*|\s*$))",
+        "",
+        line,
+        flags=re.IGNORECASE,
+    )
+
+
+def translate_fictional_to_ru(text: str) -> str:
+    """Перевод с вымышленного на русский."""
+    text = _strip_text_end_marker(text)
+
+    lines = []
+    for line in text.split("\n"):
+        line = _strip_paragraph_marker(line)
+        line = _strip_sentence_markers(line)
+        for pattern, original in SPECIAL_WORDS_RESTORE:
+            line = pattern.sub(original, line)
+        lines.append(line)
+
+    return WORD_RE.sub(
+        lambda m: _fictional_word_to_ru(m.group(0)), "\n".join(lines)
+    )
+
+
+# ---------------------------------------------------------------------------
+# Определение направления и общая точка входа
+# ---------------------------------------------------------------------------
+
+def split_direction(text: str) -> tuple[bool, str]:
+    """Отделяет префикс от текста.
+
+    Возвращает (нужен_обратный_перевод, текст_без_префикса).
+    """
+    stripped = text.lstrip()
+    lowered = stripped.lower()
+    for prefix in sorted(REVERSE_PREFIXES, key=len, reverse=True):
+        if not lowered.startswith(prefix):
+            continue
+        rest = stripped[len(prefix):]
+        if prefix in BOUNDARY_PREFIXES and rest[:1].isalnum():
+            continue
+        return True, rest.lstrip(" \t:—-")
+    return False, text
+
+
+def translate_message(text: str) -> str:
+    """Главная точка входа: определяет направление и переводит."""
+    reverse, body = split_direction(text)
+    if reverse:
+        return translate_fictional_to_ru(body)
+    return translate_ru_to_fictional(text)
+
+
+if __name__ == "__main__":
+    import sys
+
+    source = " ".join(sys.argv[1:]) if len(sys.argv) > 1 else "привет, мир"
+    print("вход:  ", source)
+    print("выход:", translate_message(source))
