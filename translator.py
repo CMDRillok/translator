@@ -8,8 +8,8 @@
      то пишется "цьс" и буква не удваивается:
          соль -> сольцьс,  нож -> ножцьс,  край -> крайцьс,  отец -> отеццьс
   2. Союзы (и, но, как, когда и т.п.) не изменяются вообще.
-  3. Одиночная "я" заменяется на маленькую латинскую "i",
-     одиночное "у" — на "к".
+  3. Одиночные буквы-слова заменяются по словарю SINGLE_LETTERS:
+         я -> i,  у -> к,  в -> ВВ
   4. В конце каждого предложения ставится "кц" (перед знаком препинания):
          приветтсц кц!  как деласц кц?
   5. В конце каждого абзаца ставится "вф", а в самом конце текста
@@ -83,13 +83,16 @@ CONJUNCTIONS = {
     "потому", "поэтому", "оттого", "затем", "притом", "причём",
 }
 
-# Одиночное "я" и его замена.
-SINGLE_YA = "я"
-SINGLE_YA_REPLACEMENT = "i"
+# Одиночные буквы-слова и их замены.
+# Словарь: одиночная буква (в нижнем регистре) -> на что заменять.
+SINGLE_LETTERS = {
+    "я": "i",
+    "у": "к",
+    "в": "ВВ",
+}
 
-# Одиночное "у" и его замена.
-SINGLE_U = "у"
-SINGLE_U_REPLACEMENT = "к"
+# Обратный словарь для перевода с вымышленного (нижний регистр -> буква).
+SINGLE_LETTERS_REVERSE = {fake.lower(): original for original, fake in SINGLE_LETTERS.items()}
 
 # Маркеры структуры текста.
 SENTENCE_MARKER = "кц"       # конец предложения
@@ -187,10 +190,8 @@ def _is_sentence_start(text: str, pos: int) -> bool:
 def _ru_word_to_fictional(word: str, respect: bool = False) -> str:
     low = word.lower()
 
-    if low == SINGLE_YA:
-        return SINGLE_YA_REPLACEMENT
-    if low == SINGLE_U:
-        return SINGLE_U_REPLACEMENT
+    if low in SINGLE_LETTERS:
+        return SINGLE_LETTERS[low]
     if low in CONJUNCTIONS:
         return word
 
@@ -264,7 +265,7 @@ def _translate_words_with_respect(text: str) -> str:
         if (
             word[0].isupper()
             and not starts[m.start()]
-            and low not in (SINGLE_YA, SINGLE_U)
+            and low not in SINGLE_LETTERS
             and len(word) > 1
             and not word.isupper()
             and low not in RELATION_WORDS
@@ -282,7 +283,7 @@ def _translate_words_with_respect(text: str) -> str:
 
         is_name = (
             word[0].isupper()
-            and low not in (SINGLE_YA, SINGLE_U)
+            and low not in SINGLE_LETTERS
             and len(word) > 1
             and not word.isupper()
             and (not starts[m.start()] or low in known_names)
@@ -330,10 +331,8 @@ def translate_ru_to_fictional(text: str) -> str:
 def _fictional_word_to_ru(word: str) -> str:
     low = word.lower()
 
-    if low == SINGLE_YA_REPLACEMENT:
-        return SINGLE_YA
-    if low == SINGLE_U_REPLACEMENT:
-        return SINGLE_U
+    if low in SINGLE_LETTERS_REVERSE:
+        return SINGLE_LETTERS_REVERSE[low]
     if low in CONJUNCTIONS:
         return word
 
