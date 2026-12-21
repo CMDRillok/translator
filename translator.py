@@ -27,7 +27,10 @@
   8. Особые слова заменяются целиком (без "сц" и без "РР"):
          бля -> БЛЯДСТВО,  хуй -> б*стер,  пизда -> г**суха,
          завоз -> жмых,  перезавоз -> пережмых
-  9. Пунктуация, цифры, пробелы остаются на месте.
+ 10. По тексту случайным образом раскидываются украшения \, \\, \\\, \\\\,
+     /, //, ///, |, || (между словами; настройки DECORATIONS и
+     DECORATION_PROBABILITY). При обратном переводе они убираются.
+ 11. Пунктуация, цифры, пробелы остаются на месте.
 
 Направление перевода определяется по префиксу в начале текста:
     "с42б"       -> перевод С вымышленного НА русский
@@ -36,6 +39,7 @@
 
 from __future__ import annotations
 
+import random
 import re
 
 # ---------------------------------------------------------------------------
@@ -133,6 +137,20 @@ SINGLE_LETTERS_REVERSE = {fake.lower(): original for original, fake in SINGLE_LE
 SENTENCE_MARKER = "кц"       # конец предложения
 PARAGRAPH_MARKER = "вф"      # конец абзаца
 TEXT_END_MARKER = "ХжХ"      # самая последняя строка текста
+
+# Случайные символы-украшения, которые раскидываются по вымышленному тексту
+# между словами: \, \\, \\\, \\\\, /, //, ///, |, ||.
+DECORATIONS = (
+    "\\", "\\\\", "\\\\\\", "\\\\\\\\",
+    "/", "//", "///",
+    "|", "||",
+)
+
+# Вероятность вставить украшение между двумя соседними словами (0..1).
+DECORATION_PROBABILITY = 0.3
+
+# Символы украшений для снятия при обратном переводе.
+_DECORATION_RE = re.compile(r"[\\/|]+")
 
 # Начальный маркер вымышленного текста — зависит от первой буквы
 # первого слова: согласная -> "с42б", гласная -> "мх".
@@ -384,8 +402,35 @@ def translate_ru_to_fictional(text: str) -> str:
 
     # Один абзац — "вф" и "ХжХ" не нужны.
     if single_paragraph:
-        return result
-    return result + "\n" + TEXT_END_MARKER
+        return scatter_decorations(result)
+    return scatter_decorations(result + "\n" + TEXT_END_MARKER)
+
+
+def scatter_decorations(text: str, rng: random.Random | None = None) -> str:
+    """Случайно раскидывает украшения (\\, /, |) между словами в строках.
+
+    Внутри слов, в начале/конце строки и на строке "ХжХ" украшения не ставятся,
+    чтобы не ломать маркеры и обратный перевод.
+    """
+    rng = rng or random
+    lines: list[str] = []
+    for line in text.split("\n"):
+        parts = line.split(" ")
+        out: list[str] = []
+        for index, part in enumerate(parts):
+            out.append(part)
+            if index < len(parts) - 1 and rng.random() < DECORATION_PROBABILITY:
+                out.append(rng.choice(DECORATIONS))
+        lines.append(" ".join(out))
+    return "\n".join(lines)
+
+
+def strip_decorations(text: str) -> str:
+    """Убирает украшения (\\, /, |), чтобы разобрать текст при обратном переводе."""
+    cleaned = _DECORATION_RE.sub("", text)
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+    cleaned = re.sub(r"[ \t]+([.,!?;:…])", r"\1", cleaned)
+    return cleaned
 
 
 # ---------------------------------------------------------------------------
@@ -449,6 +494,7 @@ def _strip_sentence_markers(line: str) -> str:
 
 def translate_fictional_to_ru(text: str) -> str:
     """Перевод с вымышленного на русский."""
+    text = strip_decorations(text).lstrip(" \t")
     text = _strip_text_end_marker(text)
 
     lines = []
