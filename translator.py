@@ -4,6 +4,9 @@
   1. В конец каждого слова добавляется "сц".
      Если последняя буква слова — согласная, она удваивается:
          привет -> приветтсц,  мир -> миррсц
+     Исключение: если слово оканчивается на ь, ъ, ф, ш, щ, ж, ч, й, ц,
+     то пишется "цьс" и буква не удваивается:
+         соль -> сольцьс,  нож -> ножцьс,  край -> крайцьс,  отец -> отеццьс
   2. Союзы (и, но, как, когда и т.п.) не изменяются вообще.
   3. Одиночная "я" заменяется на маленькую латинскую "i",
      одиночное "у" — на "к".
@@ -61,6 +64,12 @@ SUFFIX = "сц"
 # Согласные, которые удваиваются перед суффиксом.
 # "ь" и "ъ" сюда не входят — это не согласные звуки.
 CONSONANTS = set("бвгджзйклмнпрстфхцчшщ")
+
+# Особые конечные буквы: если слово на них оканчивается, вместо "сц"
+# пишется "цьс" и последняя буква не удваивается:
+#     соль -> сольцьс,  нож -> ножцьс,  край -> крайцьс
+SOFT_ENDINGS = set("ьъфшщжчйц")
+ALT_SUFFIX = "цьс"
 
 # Союзы, которые остаются без изменений.
 # Список можно свободно дополнять/сокращать.
@@ -186,14 +195,21 @@ def _ru_word_to_fictional(word: str, respect: bool = False) -> str:
         return word
 
     stem = word
-    if word[-1].lower() in CONSONANTS:
-        stem = word + word[-1]
+    last = word[-1].lower()
 
     # Знак уважения ставится ВМЕСТО суффикса "сц".
     if respect:
         suffix = RESPECT_MARKER
+    elif last in SOFT_ENDINGS:
+        # Особые конечные буквы: суффикс "цьс", буква не удваивается.
+        suffix = ALT_SUFFIX.upper() if word.isupper() and len(word) > 1 else ALT_SUFFIX
     else:
         suffix = SUFFIX.upper() if word.isupper() and len(word) > 1 else SUFFIX
+
+    # Удвоение конечной согласной (кроме особых конечных букв).
+    if last in CONSONANTS and last not in SOFT_ENDINGS:
+        stem = word + word[-1]
+
     return stem + suffix
 
 
@@ -321,8 +337,10 @@ def _fictional_word_to_ru(word: str) -> str:
     if low in CONJUNCTIONS:
         return word
 
-    # Конец слова: либо "сц", либо знак уважения "РР" (он ставится вместо "сц").
-    if low.endswith(SUFFIX):
+    # Конец слова: "сц", "цьс" (особые конечные буквы) или знак уважения "РР".
+    if low.endswith(ALT_SUFFIX):
+        marker = ALT_SUFFIX
+    elif low.endswith(SUFFIX):
         marker = SUFFIX
     elif low.endswith(RESPECT_MARKER.lower()):
         marker = RESPECT_MARKER
@@ -333,8 +351,8 @@ def _fictional_word_to_ru(word: str) -> str:
     if not stem:
         return word
 
-    # Снимаем удвоение конечной согласной, добавленное при прямом переводе.
-    if (
+    # Снимаем удвоение конечной согласной (для "сц" и "РР").
+    if marker != ALT_SUFFIX and (
         len(stem) >= 2
         and stem[-1].lower() == stem[-2].lower()
         and stem[-1].lower() in CONSONANTS
