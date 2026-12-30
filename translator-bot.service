@@ -1,0 +1,13 @@
+[Unit]
+Description=Telegram bot translator to fictional language
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/illok/projects/fictional-translator-bot
+ExecStart=/home/illok/projects/fictional-translator-bot/.venv/bin/python bot.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

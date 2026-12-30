@@ -185,17 +185,30 @@
 
 ## Запуск
 
+Бот работает как пользовательский systemd-сервис `translator-bot.service`
+(автозапуск после входа в систему, перезапуск при падении):
+
+```bash
+systemctl --user status translator-bot   # статус
+systemctl --user restart translator-bot  # перезапустить (после правки правил)
+systemctl --user stop translator-bot     # остановить
+systemctl --user start translator-bot    # запустить
+journalctl --user -u translator-bot -f   # лог
+```
+
+Юнит лежит в `~/.config/systemd/user/translator-bot.service` (копия —
+`translator-bot.service` в проекте). При старте бот до 1 минуты повторяет
+попытки `getMe`, если сеть/Telegram ещё недоступны.
+
+Альтернатива без systemd — скрипт `run.sh` (не запускайте одновременно с
+сервисом, иначе два экземпляра с одним токеном будут конфликтовать):
+
 ```bash
 cd ~/projects/fictional-translator-bot
 ./run.sh            # запустить в фоне (если уже запущен — сообщит)
-```
-
-Другие команды:
-
-```bash
 ./run.sh start      # запустить в фоне
 ./run.sh stop       # остановить
-./run.sh restart    # перезапустить (после правки правил)
+./run.sh restart    # перезапустить
 ./run.sh status     # работает ли бот и его PID
 ./run.sh logs 50    # последние 50 строк лога
 ./run.sh fg         # запустить в текущем окне (Ctrl+C — остановить)

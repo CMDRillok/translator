@@ -9,8 +9,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import sys
 
 from aiogram import Bot, Dispatcher, F
+from aiogram.exceptions import (
+    TelegramNetworkError,
+    TelegramRetryAfter,
+    TelegramUnauthorizedError,
+)
 from aiogram.filters import Command
 from aiogram.types import Message
 
@@ -115,15 +121,41 @@ async def on_other(message: Message) -> None:
     await message.reply("Я работаю только с текстом 🙂")
 
 
+async def wait_for_telegram(bot: Bot, attempts: int = 12, delay: float = 5.0) -> None:
+    """Ждёт Telegram при старте: сеть/VPN могут быть доступны не сразу."""
+    for attempt in range(1, attempts + 1):
+        try:
+            me = await bot.get_me()
+            log.info("Запущен бот @%s", me.username)
+            return
+        except TelegramUnauthorizedError as exc:
+            raise SystemExit("Telegram отклонил токен из .env") from exc
+        except TelegramRetryAfter as exc:
+            wait = max(delay, float(exc.retry_after) + 1.0)
+            log.warning("Telegram flood control (попытка %d/%d), ждём %.0f с", attempt, attempts, wait)
+            await asyncio.sleep(wait)
+        except TelegramNetworkError as exc:
+            if attempt == attempts:
+                raise
+            log.warning(
+                "Telegram недоступен (попытка %d/%d): %s — повтор через %.0f с",
+                attempt, attempts, exc, delay,
+            )
+            await asyncio.sleep(delay)
+
+
 async def main() -> None:
     bot = Bot(load_token())
-    me = await bot.get_me()
-    log.info("Запущен бот @%s", me.username)
-    await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
+    await wait_for_telegram(bot)
+    log.info("Polling запущен")
+    try:
+        await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
+    finally:
+        await bot.session.close()
 
 
 if __name__ == "__main__":
     try:
         asyncio.run(main())
-    except (KeyboardInterrupt, SystemExit):
+    except KeyboardInterrupt:
         pass
