@@ -493,16 +493,21 @@ def _strip_text_end_marker(text: str) -> str:
 
 
 def _strip_paragraph_marker(line: str) -> str:
-    return re.sub(rf"\s+{PARAGRAPH_MARKER}\s*$", "", line, flags=re.IGNORECASE)
+    line = re.sub(rf"\s+{PARAGRAPH_MARKER}\s*$", "", line, flags=re.IGNORECASE)
+    line = re.sub(rf"(?<!\w){PARAGRAPH_MARKER}(?!\w)", "", line, flags=re.IGNORECASE)
+    return re.sub(r"[ \t]{2,}", " ", line)
 
 
 def _strip_sentence_markers(line: str) -> str:
-    return re.sub(
-        rf"\s*{SENTENCE_MARKER}(?=\s*(?:[.!?…]+[»\"”’)\]]*|\s*$))",
+    line = re.sub(
+        rf"\s*{SENTENCE_MARKER}(?=\s*(?:[.!?…]+[»\"”’)\]]*|[—–-]|$))",
         "",
         line,
         flags=re.IGNORECASE,
     )
+    # Отдельно стоящий маркер внутри строки (например, перед скобкой).
+    line = re.sub(rf"(?<!\w){SENTENCE_MARKER}(?!\w)", "", line, flags=re.IGNORECASE)
+    return re.sub(r"[ \t]{2,}", " ", line)
 
 
 def translate_fictional_to_ru(text: str) -> str:
@@ -544,11 +549,69 @@ def split_direction(text: str) -> tuple[bool, str]:
     return False, text
 
 
+# ---------------------------------------------------------------------------
+# Перевод вымышленных фрагментов внутри обычного (русского) текста
+# ---------------------------------------------------------------------------
+
+_SEGMENT_START_RE = re.compile(
+    r"(?<![0-9A-Za-zА-Яа-яЁё])(?:"
+    + "|".join(re.escape(p) for p in sorted(REVERSE_PREFIXES, key=len, reverse=True))
+    + r")",
+    re.IGNORECASE,
+)
+_TEXT_END_RE = re.compile(re.escape(TEXT_END_MARKER), re.IGNORECASE)
+
+
+def _has_fictional_segment(text: str) -> bool:
+    for match in _SEGMENT_START_RE.finditer(text):
+        prefix = match.group(0).lower()
+        after = match.end()
+        if prefix in BOUNDARY_PREFIXES and after < len(text) and text[after].isalnum():
+            continue
+        return True
+    return False
+
+
+def translate_fictional_segments(text: str) -> str:
+    """Переводит на русский только фрагменты, начинающиеся с маркера
+    (с42б / мх / ...) и заканчивающиеся на ХжХ; остальной текст не трогает.
+
+    Если ХжХ после маркера нет — фрагментом считается текст до конца.
+    """
+    out: list[str] = []
+    pos = 0
+    length = len(text)
+    while pos < length:
+        match = _SEGMENT_START_RE.search(text, pos)
+        if match is None:
+            out.append(text[pos:])
+            break
+        prefix = match.group(0).lower()
+        after = match.end()
+        if prefix in BOUNDARY_PREFIXES and after < length and text[after].isalnum():
+            out.append(text[pos:after])
+            pos = after
+            continue
+
+        end_match = _TEXT_END_RE.search(text, after)
+        seg_end = end_match.end() if end_match else length
+        segment = text[match.start():seg_end]
+        _, body = split_direction(segment)
+        out.append(text[pos:match.start()])
+        out.append(translate_fictional_to_ru(body))
+        pos = seg_end
+    return "".join(out)
+
+
 def translate_message(text: str) -> str:
-    """Главная точка входа: определяет направление и переводит."""
-    reverse, body = split_direction(text)
-    if reverse:
-        return translate_fictional_to_ru(body)
+    """Главная точка входа: определяет направление и переводит.
+
+    Если в тексте есть фрагмент с маркером вымышленного языка (даже внутри
+    русского текста) — переводится только этот фрагмент.
+    """
+    reverse, _ = split_direction(text)
+    if reverse or _has_fictional_segment(text):
+        return translate_fictional_segments(text)
     return translate_ru_to_fictional(text)
 
 

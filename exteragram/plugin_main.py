@@ -3,8 +3,10 @@
 # Что делает:
 #   1. Долгое нажатие на кнопку отправки -> пункт «Отправить на языке ксепома»:
 #      берёт текст из поля ввода, переводит русский -> вымышленный и отправляет.
-#   2. Долгое нажатие на сообщение -> пункт «Перевести с языка ксепома»:
-#      переводит текст сообщения обратно на русский и показывает в диалоге.
+#   2. Запасной пункт там же в меню чата (⋮ -> Плагины -> «Отправить на языке ксепома»).
+#   3. Долгое нажатие на сообщение -> пункт «Перевести с языка ксепома»:
+#      переводит на русский только фрагмент от с42б/мх до ХжХ (русский текст
+#      вокруг остаётся как есть) и показывает результат в диалоге.
 
 import traceback
 
@@ -22,11 +24,13 @@ __description__ = (
     "Перевод на язык ксепома прямо из чата.\n\n"
     "• Долгое нажатие на кнопку отправки → «Отправить на языке ксепома» — "
     "текст из поля ввода переводится и отправляется.\n"
+    "• Меню чата ⋮ → Плагины → «Отправить на языке ксепома» — то же самое, "
+    "запасной вариант.\n"
     "• Долгое нажатие на сообщение → «Перевести с языка ксепома» — "
-    "обратный перевод на русский."
+    "обратный перевод на русский (фрагмент от с42б/мх до ХжХ)."
 )
 __author__ = "@CMDRillok"
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -34,12 +38,7 @@ __sdk_version__ = ">=1.4.4.3"
 SEND_ITEM_TEXT = "Отправить на языке ксепома"
 BACK_ITEM_TEXT = "Перевести с языка ксепома"
 BACK_DIALOG_TITLE = "Перевод с языка ксепома"
-
-
-def _translate_back(text: str) -> str:
-    """Обратный перевод: снимает начальный маркер, если он есть."""
-    reverse, body = split_direction(text)
-    return translate_fictional_to_ru(body if reverse else text)
+ICON_NAME = "outline_ai_translate2"
 
 
 def _message_text(message) -> str:
@@ -76,12 +75,17 @@ def _show_error(fragment, text: str) -> None:
             pass
 
 
-def _find_activity(context, fragment):
-    activity = None
+def _context_get(context, key):
+    if context is None:
+        return None
     try:
-        activity = context.get("context")
+        return context.get(key)
     except Exception:
-        activity = None
+        return None
+
+
+def _find_activity(context, fragment):
+    activity = _context_get(context, "context")
     if activity is None and fragment is not None:
         try:
             activity = fragment.getParentActivity()
@@ -108,38 +112,58 @@ class KsepomTranslatorPlugin(BasePlugin):
         super().__init__()
         self._hooks = []
         self._icon_res = 0
+        self._logged = set()
+
+    def _log_once(self, key: str, message: str) -> None:
+        if key in self._logged:
+            return
+        self._logged.add(key)
+        self.log(message)
 
     def on_plugin_load(self) -> None:
         try:
-            self._icon_res = int(getattr(R_tg.drawable, "outline_ai_translate2", 0))
+            self._icon_res = int(getattr(R_tg.drawable, ICON_NAME, 0))
         except Exception:
             self._icon_res = 0
 
+        # Обратный перевод: долгое нажатие на сообщение.
         self.add_menu_item(
             MenuItemData(
                 menu_type=MenuItemType.MESSAGE_CONTEXT_MENU,
                 text=BACK_ITEM_TEXT,
-                icon="outline_ai_translate2",
+                icon=ICON_NAME,
                 on_click=self._on_translate_back,
                 priority=10,
             )
         )
 
+        # Запасной пункт отправки: меню чата (⋮ -> Плагины), работает без хуков.
+        self.add_menu_item(
+            MenuItemData(
+                menu_type=MenuItemType.CHAT_ACTION_MENU,
+                text=SEND_ITEM_TEXT,
+                icon=ICON_NAME,
+                on_click=self._on_chat_action_send,
+                priority=10,
+            )
+        )
+
+        # Основной пункт отправки: меню долгого нажатия на кнопку отправки.
         preview_cls = find_class("org.telegram.ui.MessageSendPreview")
-        options_cls = find_class("org.telegram.ui.Components.ItemOptions")
-        if preview_cls is not None and options_cls is not None:
+        if preview_cls is None:
+            self.log("Класс MessageSendPreview не найден — остаётся пункт в меню чата")
+        else:
             try:
-                method = preview_cls.getDeclaredMethod("setItemOptions", options_cls)
-                method.setAccessible(True)
-                unhook = self.hook_method(method, _SendPreviewHook(self), priority=10)
-                if unhook is not None:
-                    self._hooks.append(unhook)
+                unhooks = self.hook_all_methods(
+                    preview_cls, "setItemOptions", _SendPreviewHook(self), priority=10
+                )
+                if unhooks:
+                    self._hooks.extend(unhooks)
+                    self.log(f"Хук setItemOptions установлен ({len(unhooks)})")
                 else:
                     self.log("Не удалось повесить хук на setItemOptions")
             except Exception:
                 self.log("Ошибка хука setItemOptions: " + traceback.format_exc())
-        else:
-            self.log("Не найдены MessageSendPreview / ItemOptions — пункт отправки недоступен")
 
         self.log("Плагин загружен")
 
@@ -152,7 +176,7 @@ class KsepomTranslatorPlugin(BasePlugin):
         self._hooks.clear()
 
     # ------------------------------------------------------------------
-    # Отправка на языке ксепома (долгое нажатие на кнопку отправки)
+    # Отправка на языке ксепома
     # ------------------------------------------------------------------
 
     def inject_send_item(self, param) -> None:
@@ -164,62 +188,76 @@ class KsepomTranslatorPlugin(BasePlugin):
 
         fragment = get_last_fragment()
         if fragment is None:
+            self._log_once("inject_no_fragment", "inject: нет активного фрагмента")
             return
         try:
             class_name = fragment.getClass().getName()
         except Exception:
             return
         if not class_name.endswith(".ChatActivity"):
+            self._log_once("inject_not_chat", f"inject: фрагмент не ChatActivity ({class_name})")
             return
 
         enter_view = get_private_field(fragment, "chatActivityEnterView")
         if enter_view is None:
+            self._log_once("inject_no_enter", "inject: chatActivityEnterView не найден")
             return
-
-        # Пункт нужен только для превью из поля ввода этого ChatActivity.
-        current_preview = None
-        try:
-            current_preview = enter_view.messageSendPreview
-        except Exception:
-            current_preview = get_private_field(enter_view, "messageSendPreview")
-        if current_preview is not None and current_preview is not preview:
-            try:
-                if not current_preview.equals(preview):
-                    return
-            except Exception:
-                return
-
-        edit_field = None
         try:
             edit_field = enter_view.getEditField()
         except Exception:
             edit_field = None
         if edit_field is None:
+            self._log_once("inject_no_edit", "inject: поле ввода не найдено")
             return
         try:
             text = edit_field.getText().toString()
         except Exception:
             return
         if not text or not text.strip():
+            # Пустое поле — пункт не показываем.
             return
 
-        runnable = R(
-            lambda: self._send_translated(preview, fragment, enter_view, edit_field)
-        )
-        options.add(self._icon_res, SEND_ITEM_TEXT, runnable)
-
-    def _send_translated(self, preview, fragment, enter_view, edit_field) -> None:
         try:
-            try:
-                preview.dismiss(False)
-            except Exception:
-                pass
+            runnable = R(lambda: self._on_preview_item(preview, fragment))
+            options.add(self._icon_res, SEND_ITEM_TEXT, runnable)
+            self._log_once("inject_ok", "Пункт «Отправить на языке ксепома» добавлен в меню отправки")
+        except Exception:
+            self.log("inject: ошибка добавления пункта:\n" + traceback.format_exc())
+
+    def _on_preview_item(self, preview, fragment) -> None:
+        try:
+            preview.dismiss(False)
+        except Exception:
+            pass
+        self._translate_and_send_input(fragment)
+
+    def _on_chat_action_send(self, context) -> None:
+        try:
+            fragment = _context_get(context, "fragment")
+            if fragment is None:
+                fragment = get_last_fragment()
+            if fragment is None:
+                return
+            self._translate_and_send_input(fragment)
+        except Exception:
+            log("ksepom_translator: chat action send error:\n" + traceback.format_exc())
+
+    def _translate_and_send_input(self, fragment) -> None:
+        try:
+            enter_view = get_private_field(fragment, "chatActivityEnterView")
+            if enter_view is None:
+                _show_error(fragment, "Не нашёл поле ввода")
+                return
+            edit_field = enter_view.getEditField()
+            if edit_field is None:
+                _show_error(fragment, "Не нашёл поле ввода")
+                return
             try:
                 raw = edit_field.getText().toString()
             except Exception:
                 raw = ""
             if not raw or not raw.strip():
-                _show_error(fragment, "Поле ввода пустое")
+                _show_error(fragment, "Сначала напечатайте текст")
                 return
 
             translated = translate_ru_to_fictional(raw)
@@ -247,17 +285,10 @@ class KsepomTranslatorPlugin(BasePlugin):
     # ------------------------------------------------------------------
 
     def _on_translate_back(self, context) -> None:
+        fragment = None
         try:
-            message = None
-            try:
-                message = context.get("message")
-            except Exception:
-                message = None
-            fragment = None
-            try:
-                fragment = context.get("fragment")
-            except Exception:
-                fragment = None
+            message = _context_get(context, "message")
+            fragment = _context_get(context, "fragment")
             if fragment is None:
                 fragment = get_last_fragment()
 
@@ -265,8 +296,11 @@ class KsepomTranslatorPlugin(BasePlugin):
             if not text.strip():
                 _show_error(fragment, "В сообщении нет текста для перевода")
                 return
+            if not _has_fictional_segment(text):
+                _show_error(fragment, "Не нашёл текст на языке ксепома (нужен маркер с42б/мх … ХжХ)")
+                return
 
-            translated = _translate_back(text)
+            translated = translate_fictional_segments(text)
             activity = _find_activity(context, fragment)
             if activity is None:
                 _show_error(fragment, "Нет активного окна для показа перевода")
@@ -291,6 +325,6 @@ class KsepomTranslatorPlugin(BasePlugin):
         except Exception:
             log("ksepom_translator: translate back error:\n" + traceback.format_exc())
             try:
-                _show_error(get_last_fragment(), "Ошибка обратного перевода")
+                _show_error(fragment or get_last_fragment(), "Ошибка обратного перевода")
             except Exception:
                 pass
