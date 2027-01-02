@@ -1,9 +1,10 @@
-"""Правила перевода между русским и вымышленным языком.
+r"""Правила перевода между русским и вымышленным языком.
 
 ПРАВИЛА (русский -> вымышленный):
-  1. В конец каждого слова добавляется "сц".
-     Если последняя буква слова — согласная, она удваивается:
+  1. Если последняя буква слова — согласная, она удваивается, и добавляется "сц":
          привет -> приветтсц,  мир -> миррсц
+     Если слово оканчивается на гласную — добавляется "сьц" (без удвоения):
+         мама -> мамасьц,  дело -> делосьц,  окно -> окносьц
      Исключение: если слово оканчивается на ь, ъ, ф, ш, щ, ж, ч, й, ц,
      то пишется "цьс" и буква не удваивается:
          соль -> сольцьс,  нож -> ножцьс,  край -> крайцьс,  отец -> отеццьс
@@ -75,6 +76,11 @@ CONSONANTS = set("бвгджзйклмнпрстфхцчшщ")
 #     соль -> сольцьс,  нож -> ножцьс,  край -> крайцьс
 SOFT_ENDINGS = set("ьъфшщжчйц")
 ALT_SUFFIX = "цьс"
+
+# Если слово оканчивается на гласную, пишется суффикс "сьц" (без удвоения):
+#     мама -> мамасьц,  дело -> делосьц,  окно -> окносьц
+VOWELS = set("аеёиоуыэюя") | set("aeiouy")
+VOWEL_SUFFIX = "сьц"
 
 # Союзы: словарь "союз -> перевод".
 # Пока значения совпадают с ключами (союзы не меняются);
@@ -280,13 +286,17 @@ def _ru_word_to_fictional(word: str, respect: bool = False) -> str:
     last = word[-1].lower()
 
     # Знак уважения ставится ВМЕСТО суффикса "сц".
+    upper = word.isupper() and len(word) > 1
     if respect:
         suffix = RESPECT_MARKER
     elif last in SOFT_ENDINGS:
         # Особые конечные буквы: суффикс "цьс", буква не удваивается.
-        suffix = ALT_SUFFIX.upper() if word.isupper() and len(word) > 1 else ALT_SUFFIX
+        suffix = ALT_SUFFIX.upper() if upper else ALT_SUFFIX
+    elif last in VOWELS:
+        # Гласная на конце: суффикс "сьц".
+        suffix = VOWEL_SUFFIX.upper() if upper else VOWEL_SUFFIX
     else:
-        suffix = SUFFIX.upper() if word.isupper() and len(word) > 1 else SUFFIX
+        suffix = SUFFIX.upper() if upper else SUFFIX
 
     # Удвоение конечной согласной (кроме особых конечных букв).
     if last in CONSONANTS and last not in SOFT_ENDINGS:
@@ -445,8 +455,11 @@ def _fictional_word_to_ru(word: str) -> str:
     if low in CONJUNCTIONS_REVERSE:
         return _apply_case(word, CONJUNCTIONS_REVERSE[low])
 
-    # Конец слова: "сц", "цьс" (особые конечные буквы) или знак уважения "РР".
-    if low.endswith(ALT_SUFFIX):
+    # Конец слова: "сц", "сьц" (гласная), "цьс" (особые конечные буквы)
+    # или знак уважения "РР".
+    if low.endswith(VOWEL_SUFFIX):
+        marker = VOWEL_SUFFIX
+    elif low.endswith(ALT_SUFFIX):
         marker = ALT_SUFFIX
     elif low.endswith(SUFFIX):
         marker = SUFFIX
@@ -460,7 +473,7 @@ def _fictional_word_to_ru(word: str) -> str:
         return word
 
     # Снимаем удвоение конечной согласной (для "сц" и "РР").
-    if marker != ALT_SUFFIX and (
+    if marker in (SUFFIX, RESPECT_MARKER) and (
         len(stem) >= 2
         and stem[-1].lower() == stem[-2].lower()
         and stem[-1].lower() in CONSONANTS
