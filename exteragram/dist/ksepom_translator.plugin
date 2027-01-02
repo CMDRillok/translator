@@ -618,10 +618,10 @@ def translate_message(text: str) -> str:
 # Часть плагина exteraGram. Собирается вместе с translator.py скриптом build_plugin.py.
 #
 # Что делает:
-#   1. Долгое нажатие на кнопку отправки -> пункт «Отправить на языке ксепома»:
+#   1. Долгое нажатие на кнопку отправки -> пункт «Отправить на языке XEPOM»:
 #      берёт текст из поля ввода, переводит русский -> вымышленный и отправляет.
-#   2. Запасной пункт там же в меню чата (⋮ -> Плагины -> «Отправить на языке ксепома»).
-#   3. Долгое нажатие на сообщение -> пункт «Перевести с языка ксепома»:
+#   2. Запасной пункт там же в меню чата (⋮ -> Плагины -> «Отправить на языке XEPOM»).
+#   3. Долгое нажатие на сообщение -> пункт «Перевести с языка XEPOM»:
 #      переводит на русский только фрагмент от с42б/мх до ХжХ (русский текст
 #      вокруг остаётся как есть) и показывает результат в диалоге.
 
@@ -636,25 +636,25 @@ from ui.alert import AlertDialogBuilder
 from ui.bulletin import BulletinHelper
 
 __id__ = "ksepom_translator"
-__name__ = "Язык ксепома"
+__name__ = "XEPOM"
 __description__ = (
-    "Перевод на язык ксепома прямо из чата.\n\n"
-    "• Долгое нажатие на кнопку отправки → «Отправить на языке ксепома» — "
+    "Перевод на язык XEPOM прямо из чата.\n\n"
+    "• Долгое нажатие на кнопку отправки → «Отправить на языке XEPOM» — "
     "текст из поля ввода переводится и отправляется.\n"
-    "• Меню чата ⋮ → Плагины → «Отправить на языке ксепома» — то же самое, "
+    "• Меню чата ⋮ → Плагины → «Отправить на языке XEPOM» — то же самое, "
     "запасной вариант.\n"
-    "• Долгое нажатие на сообщение → «Перевести с языка ксепома» — "
+    "• Долгое нажатие на сообщение → «Перевести с языка XEPOM» — "
     "обратный перевод на русский (фрагмент от с42б/мх до ХжХ)."
 )
 __author__ = "@CMDRillok"
-__version__ = "1.1.0"
+__version__ = "1.1.1"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
 
-SEND_ITEM_TEXT = "Отправить на языке ксепома"
-BACK_ITEM_TEXT = "Перевести с языка ксепома"
-BACK_DIALOG_TITLE = "Перевод с языка ксепома"
+SEND_ITEM_TEXT = "Отправить на языке XEPOM"
+BACK_ITEM_TEXT = "Перевести с языка XEPOM"
+BACK_DIALOG_TITLE = "Перевод с языка XEPOM"
 ICON_NAME = "outline_ai_translate2"
 
 
@@ -793,7 +793,7 @@ class KsepomTranslatorPlugin(BasePlugin):
         self._hooks.clear()
 
     # ------------------------------------------------------------------
-    # Отправка на языке ксепома
+    # Отправка на языке XEPOM
     # ------------------------------------------------------------------
 
     def inject_send_item(self, param) -> None:
@@ -837,7 +837,7 @@ class KsepomTranslatorPlugin(BasePlugin):
         try:
             runnable = R(lambda: self._on_preview_item(preview, fragment))
             options.add(self._icon_res, SEND_ITEM_TEXT, runnable)
-            self._log_once("inject_ok", "Пункт «Отправить на языке ксепома» добавлен в меню отправки")
+            self._log_once("inject_ok", "Пункт «Отправить на языке XEPOM» добавлен в меню отправки")
         except Exception:
             self.log("inject: ошибка добавления пункта:\n" + traceback.format_exc())
 
@@ -914,7 +914,7 @@ class KsepomTranslatorPlugin(BasePlugin):
                 _show_error(fragment, "В сообщении нет текста для перевода")
                 return
             if not _has_fictional_segment(text):
-                _show_error(fragment, "Не нашёл текст на языке ксепома (нужен маркер с42б/мх … ХжХ)")
+                _show_error(fragment, "Не нашёл текст на языке XEPOM (нужен маркер с42б/мх … ХжХ)")
                 return
 
             translated = translate_fictional_segments(text)
